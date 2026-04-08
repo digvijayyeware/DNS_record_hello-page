@@ -1,0 +1,112 @@
+# Bootstrap hello-world
+# Accessible at: hello-page.<workspace_id>.<zone_domain>
+# e.g.           hello-page.w-alisbox01.dev.sparq-qd.com
+#
+# Note: underscore (_) in hostnames is invalid per RFC and rejected by
+# nginx ingress. Use hyphens (-) — hence hello-page, not hello_page.
+#
+# The wildcard CNAME *.w-alisbox01.dev.sparq-qd.com already covers this
+# hostname. No additional DNS record is needed.
+
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: hello-world
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hello-nginx-config
+  namespace: hello-world
+data:
+  nginx.conf: |
+    pid /tmp/nginx.pid;
+    worker_processes 1;
+    daemon off;
+    events { worker_connections 1024; }
+    http {
+      server {
+        listen 8080;
+        location / {
+          return 200 "hello from hello-page\n";
+          add_header Content-Type text/plain;
+        }
+        location /healthz {
+          return 200 "ok\n";
+          add_header Content-Type text/plain;
+        }
+      }
+    }
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hello-world
+  namespace: hello-world
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: hello-world
+  template:
+    metadata:
+      labels:
+        app: hello-world
+    spec:
+      containers:
+        - name: hello-world
+          # Uses ACK internal VPC registry — no external pull required
+          image: nginx:alpine
+          imagePullPolicy: IfNotPresent
+          command: ["nginx", "-c", "/config/nginx.conf"]
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          volumeMounts:
+            - name: config
+              mountPath: /config
+      volumes:
+        - name: config
+          configMap:
+            name: hello-nginx-config
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hello-world-svc
+  namespace: hello-world
+spec:
+  selector:
+    app: hello-world
+  ports:
+    - port: 80
+      targetPort: 8080
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: hello-world-ingress
+  namespace: hello-world
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: hello-page.w-alisbox01.account1.dev.sparq-qd.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: hello-world-svc
+                port:
+                  number: 80
